@@ -106,7 +106,8 @@ def test_short_window_reports_onsets_sooner() -> None:
             onset.set_threshold(threshold)
         found = []
         for frame in range(signal.size // HOP):
-            if onset(signal[frame * HOP : (frame + 1) * HOP])[0]:
+            onset(signal[frame * HOP : (frame + 1) * HOP])
+            if onset.is_onset():
                 found.append((frame + 1) * HOP / MIC_RATE)
         return [min(f - s for f in found if f >= s) for s in starts]
 

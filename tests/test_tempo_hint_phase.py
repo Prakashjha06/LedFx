@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Iterable
+from typing import cast
 
 import aubio
 import numpy as np
@@ -36,6 +37,7 @@ class _FakeTempo:
         self.method = method
         self.params = params
         self.beats: list[bool] = []
+        self.beat = False
         self.period_s = 0.5
         self.prior = (120.0, 1.0)
         self.prior_calls: list[tuple[float, float]] = []
@@ -47,7 +49,11 @@ class _FakeTempo:
     def __call__(self, sample: object) -> list[float]:
         if self.phases:
             self.phase = self.phases.pop(0)
-        return [1.0 if self.beats and self.beats.pop(0) else 0.0]
+        self.beat = bool(self.beats and self.beats.pop(0))
+        return [1.0 if self.beat else 0.0]
+
+    def is_beat(self) -> bool:
+        return self.beat
 
     def get_period_s(self) -> float:
         return self.period_s
@@ -83,6 +89,11 @@ def _use(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _config(**changes: object) -> AudioConfig:
     return AudioConfig.model_validate(changes)
+
+
+def _apply(tempo: _FakeTempo, config: AudioConfig) -> None:
+    """apply_tempo_prior on a _FakeTempo, which stands in for an aubio.tempo."""
+    apply_tempo_prior(cast(aubio.tempo, tempo), config)
 
 
 def _fake(source: AudioAnalysisSource) -> _FakeTempo:
@@ -185,7 +196,7 @@ def test_auto_on_a_fresh_tracker_calls_nothing(
 ) -> None:
     _use(monkeypatch)
     tempo = _FakeTempo()
-    apply_tempo_prior(tempo, _config())
+    _apply(tempo, _config())
     assert tempo.prior_calls == []
 
 
@@ -203,16 +214,16 @@ def test_a_range_centres_the_prior_with_the_stock_width(
 ) -> None:
     _use(monkeypatch)
     tempo = _FakeTempo()
-    apply_tempo_prior(tempo, _config(**changes))
+    _apply(tempo, _config(**changes))
     assert tempo.prior_calls == [(centre, 1.0)]
 
 
 def test_back_to_auto_restores_aubios_prior(monkeypatch: pytest.MonkeyPatch) -> None:
     _use(monkeypatch)
     tempo = _FakeTempo()
-    apply_tempo_prior(tempo, _config(tempo_range="slow"))
-    apply_tempo_prior(tempo, _config(tempo_range="slow"))
-    apply_tempo_prior(tempo, _config())
+    _apply(tempo, _config(tempo_range="slow"))
+    _apply(tempo, _config(tempo_range="slow"))
+    _apply(tempo, _config())
     assert tempo.prior_calls == [(90.0, 1.0), (120.0, 1.0)]
 
 
@@ -224,7 +235,7 @@ def test_a_centre_aubio_refuses_is_logged(
     # As if a lower audio frame rate had narrowed the tracker's range.
     monkeypatch.setitem(TEMPO_RANGE_BPM, "fast", 2000.0)
     with caplog.at_level(logging.WARNING, logger="ledfx.effects.audio"):
-        apply_tempo_prior(tempo, _config(tempo_range="fast"))
+        _apply(tempo, _config(tempo_range="fast"))
     assert tempo.prior == (120.0, 1.0)
     assert "Could not centre the tempo prior on 2000.0 bpm" in caplog.text
 
